@@ -1,0 +1,6 @@
+data/
+lfw/
+__pycache__/
+*.pyc
+venv/
+.env
