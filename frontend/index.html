@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Facial Recognition System</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Facial Recognition System</h1>
+      <div id="status-badge" class="badge offline">Connecting...</div>
+    </header>
+
+    <main class="grid">
+      <!-- Left Column: Enroll & Gallery -->
+      <section class="card">
+        <h2>1. Enroll Identity</h2>
+        <form id="enroll-form">
+          <label for="enroll-name">Person Name</label>
+          <input type="text" id="enroll-name" placeholder="e.g., Umer Javaid" required />
+
+          <label for="enroll-file">Face Photo</label>
+          <input type="file" id="enroll-file" accept="image/*" required />
+
+          <button type="submit" class="btn primary">Enroll Face</button>
+        </form>
+        <div id="enroll-msg" class="message"></div>
+
+        <hr />
+
+        <div class="gallery-header">
+          <h2>Enrolled Gallery (<span id="gallery-count">0</span>)</h2>
+          <button id="refresh-gallery" class="btn small">Refresh</button>
+        </div>
+        <ul id="gallery-list" class="gallery-list"></ul>
+      </section>
+
+      <!-- Right Column: Image & Webcam Recognition -->
+      <section class="card">
+        <h2>2. Recognize Face</h2>
+
+        <div class="tabs">
+          <button class="tab active" data-tab="image-tab">Upload Image</button>
+          <button class="tab" data-tab="webcam-tab">Live Webcam</button>
+        </div>
+
+        <!-- Upload Image Tab -->
+        <div id="image-tab" class="tab-content active">
+          <input type="file" id="predict-file" accept="image/*" />
+          <button id="predict-btn" class="btn primary" style="margin-top: 10px;">Run Recognition</button>
+          <div class="canvas-wrapper">
+            <canvas id="predict-canvas"></canvas>
+          </div>
+          <div id="predict-results" class="results-box"></div>
+        </div>
+
+        <!-- Live Webcam Tab -->
+        <div id="webcam-tab" class="tab-content">
+          <div class="webcam-controls">
+            <button id="start-cam" class="btn primary">Start Camera</button>
+            <button id="stop-cam" class="btn danger" disabled>Stop</button>
+            <button id="capture-btn" class="btn secondary" disabled>Recognize Frame</button>
+          </div>
+          <div class="canvas-wrapper webcam-stack">
+            <video id="video" autoplay playsinline muted></video>
+            <canvas id="webcam-canvas"></canvas>
+          </div>
+          <div id="webcam-results" class="results-box"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
