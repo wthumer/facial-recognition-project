@@ -21,8 +21,8 @@
           <label for="enroll-name">Person Name</label>
           <input type="text" id="enroll-name" placeholder="e.g., Umer Javaid" required />
 
-          <label for="enroll-file">Face Photo</label>
-          <input type="file" id="enroll-file" accept="image/*" required />
+          <label for="enroll-file">Face Photo(s)</label>
+          <input type="file" id="enroll-file" accept="image/*" multiple required />
 
           <button type="submit" class="btn primary">Enroll Face</button>
         </form>
@@ -37,12 +37,13 @@
         <ul id="gallery-list" class="gallery-list"></ul>
       </section>
 
-      <!-- Right Column: Image & Webcam Recognition -->
+      <!-- Right Column: Image, Video & Webcam Recognition -->
       <section class="card">
         <h2>2. Recognize Face</h2>
 
         <div class="tabs">
           <button class="tab active" data-tab="image-tab">Upload Image</button>
+          <button class="tab" data-tab="video-tab">Upload Video</button>
           <button class="tab" data-tab="webcam-tab">Live Webcam</button>
         </div>
 
@@ -54,6 +55,21 @@
             <canvas id="predict-canvas"></canvas>
           </div>
           <div id="predict-results" class="results-box"></div>
+        </div>
+
+        <!-- Upload Video Tab -->
+        <div id="video-tab" class="tab-content">
+          <input type="file" id="predict-video-file" accept="video/*" />
+          <button id="predict-video-btn" class="btn primary" style="margin-top: 10px;">Upload &amp; Recognize Video</button>
+          <div id="video-stats" class="results-box" style="margin-top: 10px;">
+            <span>Avg FPS: <strong id="avg-fps-val">--</strong></span> |
+            <span>Frames: <strong id="total-frames-val">--</strong></span> |
+            <span>Detected: <strong id="video-matches-val">--</strong></span>
+          </div>
+          <div id="video-status" class="message"></div>
+          <div class="canvas-wrapper">
+            <video id="output-video" controls style="width: 100%; display: none;"></video>
+          </div>
         </div>
 
         <!-- Live Webcam Tab -->

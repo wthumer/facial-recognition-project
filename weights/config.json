@@ -1,7 +1,7 @@
 {
   "img_size": 128,
   "embedding_dim": 128,
-  "margin": 0.5,
+  "margin": 0.8,
   "center_crop": 170,
   "normalize_mean": [
     0.5,
@@ -13,8 +13,8 @@
     0.5,
     0.5
   ],
-  "best_train_loss": 0.2837,
-  "threshold": 1.1214,
-  "test_auc": 0.7878,
-  "test_accuracy": 0.7183
+  "best_train_loss": 0.2498,
+  "threshold": 0.6,
+  "test_auc": 0.8648,
+  "test_accuracy": 0.7967
 }

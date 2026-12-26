@@ -2,12 +2,14 @@ import os
 import json
 import time
 import torch
+import torch.nn.functional as F
 import torch.optim as optim
 from torch.utils.data import DataLoader
+from torchvision import transforms
 import matplotlib.pyplot as plt
 from tqdm import tqdm
 
-from dataset import TripletLFWDataset, get_transforms
+from dataset import TripletLFWDataset
 from model import SiameseNetwork
 from loss import TripletLoss
 
@@ -16,11 +18,11 @@ CONFIG = {
     "train_split": "splits/train_split.json",
     "img_size": 128,
     "embedding_dim": 128,
-    "margin": 0.5,
+    "margin": 0.8,
     "batch_size": 32,
-    "epochs": 15,
+    "epochs": 50,
     "samples_per_epoch": 3200,
-    "learning_rate": 1e-3,
+    "learning_rate": 3e-4,
     "weight_decay": 1e-4,
     "seed": 42,
     "weights_dir": "weights",
@@ -36,8 +38,19 @@ def train():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Training on device: {device}")
 
-    # 1. Dataset & DataLoader
-    train_transform = get_transforms(img_size=CONFIG["img_size"], is_train=True)
+    # 1. Dataset & DataLoader (with strong lighting & tilt augmentations)
+    img_size = CONFIG["img_size"]
+    train_transform = transforms.Compose([
+        transforms.CenterCrop(170),
+        transforms.Resize((img_size, img_size)),
+        transforms.RandomHorizontalFlip(p=0.5),
+        transforms.RandomRotation(degrees=10),
+        transforms.ColorJitter(brightness=0.5, contrast=0.5, saturation=0.3, hue=0.05),
+        transforms.RandomGrayscale(p=0.1),
+        transforms.ToTensor(),
+        transforms.Normalize(mean=[0.5, 0.5, 0.5], std=[0.5, 0.5, 0.5]),
+    ])
+
     train_dataset = TripletLFWDataset(
         split_json_path=CONFIG["train_split"],
         transform=train_transform,
@@ -47,18 +60,20 @@ def train():
         train_dataset,
         batch_size=CONFIG["batch_size"],
         shuffle=True,
-        num_workers=0,  # Safe default on Windows
+        num_workers=0,
     )
 
     # 2. Model, Loss, Optimizer & Scheduler
     model = SiameseNetwork(embedding_dim=CONFIG["embedding_dim"]).to(device)
-    criterion = TripletLoss(margin=CONFIG["margin"], squared=False)
-    optimizer = optim.Adam(
+    criterion = TripletLoss(margin=CONFIG["margin"])
+    optimizer = optim.AdamW(
         model.parameters(),
         lr=CONFIG["learning_rate"],
         weight_decay=CONFIG["weight_decay"],
     )
-    scheduler = optim.lr_scheduler.StepLR(optimizer, step_size=5, gamma=0.5)
+    scheduler = optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=CONFIG["epochs"], eta_min=1e-5
+    )
 
     epoch_losses = []
     pos_dists_history = []
@@ -87,13 +102,17 @@ def train():
 
             # Track batch distances for monitoring separation
             with torch.no_grad():
-                d_ap = torch.nn.functional.pairwise_distance(emb_a, emb_p).mean().item()
-                d_an = torch.nn.functional.pairwise_distance(emb_a, emb_n).mean().item()
+                d_ap = F.pairwise_distance(emb_a, emb_p).mean().item()
+                d_an = F.pairwise_distance(emb_a, emb_n).mean().item()
 
             running_loss += loss.item()
             running_pos_dist += d_ap
             running_neg_dist += d_an
-            pbar.set_postfix({"loss": f"{loss.item():.4f}", "d(A,P)": f"{d_ap:.3f}", "d(A,N)": f"{d_an:.3f}"})
+            pbar.set_postfix({
+                "loss": f"{loss.item():.4f}",
+                "d(A,P)": f"{d_ap:.3f}",
+                "d(A,N)": f"{d_an:.3f}",
+            })
 
         scheduler.step()
 

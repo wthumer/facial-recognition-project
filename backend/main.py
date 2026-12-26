@@ -1,7 +1,10 @@
 import io
 import json
 import os
+import shutil
 import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import Dict, List
 
@@ -10,6 +13,7 @@ import numpy as np
 import torch
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from PIL import Image
 from torchvision import transforms
 
@@ -86,7 +90,7 @@ def startup_event():
     ])
 
     load_gallery()
-    print(f"Loaded model on {device} | Threshold: {config.get('threshold', 1.0)} | Gallery: {len(gallery)} identities")
+    print(f"Loaded model on {device} | Threshold: {config.get('threshold', 1.0543)} | Gallery: {len(gallery)} identities")
 
 
 def read_image_rgb(file_bytes: bytes) -> np.ndarray:
@@ -111,7 +115,7 @@ def get_embedding(face_rgb: np.ndarray) -> np.ndarray:
 
 
 def match_embedding(emb: np.ndarray):
-    threshold = float(config.get("threshold", 1.121))
+    threshold = float(config.get("threshold", 1.0543))
     if not gallery:
         return "Unknown", None
 
@@ -127,6 +131,16 @@ def match_embedding(emb: np.ndarray):
     if best_dist <= threshold:
         return best_name, round(best_dist, 4)
     return "Unknown", round(best_dist, 4)
+
+
+def normalize_lighting(face_rgb: np.ndarray) -> np.ndarray:
+    """Normalizes uneven lighting using CLAHE on the L (lightness) channel."""
+    lab = cv2.cvtColor(face_rgb, cv2.COLOR_RGB2LAB)
+    l, a, b = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    l = clahe.apply(l)
+    lab = cv2.merge((l, a, b))
+    return cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
 
 
 @app.get("/health")
@@ -154,28 +168,39 @@ def delete_identity(name: str):
 
 
 @app.post("/enroll")
-async def enroll_face(name: str = Form(...), file: UploadFile = File(...)):
-    file_bytes = await file.read()
-    img_rgb = read_image_rgb(file_bytes)
-    faces = detect_faces(img_rgb)
+async def enroll_face(name: str = Form(...), files: List[UploadFile] = File(...)):
+    if not files:
+        raise HTTPException(status_code=400, detail="Please upload at least one image.")
 
-    if len(faces) == 0:
-        # Fallback: use the whole image if Haar cascade misses a tight crop
-        face_crop = img_rgb
-        used_box = None
-    else:
-        # Pick the largest detected face
-        x, y, w, h = max(faces, key=lambda b: b[2] * b[3])
-        face_crop = img_rgb[y : y + h, x : x + w]
-        used_box = [int(x), int(y), int(w), int(h)]
+    embeddings = []
+    for file in files:
+        file_bytes = await file.read()
+        img_rgb = read_image_rgb(file_bytes)
+        faces = detect_faces(img_rgb)
 
-    emb = get_embedding(face_crop)
-    gallery[name.strip()] = emb.tolist()
+        if len(faces) == 0:
+            face_crop = img_rgb
+        else:
+            x, y, w, h = max(faces, key=lambda b: b[2] * b[3])
+            face_crop = img_rgb[y : y + h, x : x + w]
+
+        face_crop = normalize_lighting(face_crop)
+        emb = get_embedding(face_crop)
+        embeddings.append(emb)
+
+    # Average all embeddings and L2-normalize so it stays on the unit hypersphere
+    mean_emb = np.mean(embeddings, axis=0)
+    norm = np.linalg.norm(mean_emb)
+    if norm > 0:
+        mean_emb = mean_emb / norm
+
+    clean_name = name.strip()
+    gallery[clean_name] = mean_emb.tolist()
     save_gallery()
 
     return {
-        "message": f"Enrolled '{name.strip()}' successfully.",
-        "bbox": used_box,
+        "message": f"Enrolled '{clean_name}' using {len(embeddings)} photo(s).",
+        "photos_used": len(embeddings),
         "total_enrolled": len(gallery),
     }
 
@@ -189,12 +214,13 @@ async def predict_image(file: UploadFile = File(...)):
     results = []
     for (x, y, w, h) in faces:
         face_crop = img_rgb[y : y + h, x : x + w]
+        face_crop = normalize_lighting(face_crop)
         emb = get_embedding(face_crop)
         name, dist = match_embedding(emb)
         results.append({
             "name": name,
             "distance": dist,
-            "threshold": float(config.get("threshold", 1.121)),
+            "threshold": float(config.get("threshold", 1.0543)),
             "bbox": [int(x), int(y), int(w), int(h)],
         })
 
@@ -202,3 +228,103 @@ async def predict_image(file: UploadFile = File(...)):
         "faces_detected": len(results),
         "predictions": results,
     }
+
+
+@app.post("/predict/video")
+async def predict_video(file: UploadFile = File(...)):
+    suffix = os.path.splitext(file.filename)[1] or ".mp4"
+    temp_in = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+    temp_out_path = temp_in.name.replace(suffix, "_annotated.mp4")
+
+    try:
+        shutil.copyfileobj(file.file, temp_in)
+        temp_in.close()
+
+        cap = cv2.VideoCapture(temp_in.name)
+        if not cap.isOpened():
+            raise HTTPException(status_code=400, detail="Could not open uploaded video file.")
+
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        in_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+
+        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+        out = cv2.VideoWriter(temp_out_path, fourcc, in_fps, (width, height))
+
+        frame_count = 0
+        total_time = 0.0
+        matches_found = set()
+
+        while True:
+            ret, frame_bgr = cap.read()
+            if not ret:
+                break
+
+            t_start = time.perf_counter()
+
+            # Convert BGR (OpenCV) -> RGB to match existing helpers
+            frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+            faces = detect_faces(frame_rgb)
+
+            for (x, y, w, h) in faces:
+                face_crop = frame_rgb[y : y + h, x : x + w]
+                face_crop = normalize_lighting(face_crop)
+                emb = get_embedding(face_crop)
+                name, dist = match_embedding(emb)
+
+                if name != "Unknown":
+                    color = (0, 255, 0)  # Green
+                    matches_found.add(name)
+                else:
+                    color = (0, 0, 255)  # Red
+
+                dist_str = f"{dist:.2f}" if dist is not None else "N/A"
+                label = f"{name} ({dist_str})"
+
+                cv2.rectangle(frame_bgr, (x, y), (x + w, y + h), color, 2)
+                cv2.putText(
+                    frame_bgr,
+                    label,
+                    (x, max(20, y - 10)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6,
+                    color,
+                    2,
+                )
+
+            t_elapsed = time.perf_counter() - t_start
+            total_time += t_elapsed
+            frame_count += 1
+            curr_fps = 1.0 / max(t_elapsed, 1e-6)
+
+            cv2.putText(
+                frame_bgr,
+                f"FPS: {curr_fps:.1f}",
+                (10, 30),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.8,
+                (255, 255, 0),
+                2,
+            )
+
+            out.write(frame_bgr)
+
+        cap.release()
+        out.release()
+
+        avg_fps = frame_count / max(total_time, 1e-6)
+
+        return FileResponse(
+            temp_out_path,
+            media_type="video/mp4",
+            filename="recognized_output.mp4",
+            headers={
+                "X-Avg-FPS": f"{avg_fps:.2f}",
+                "X-Total-Frames": str(frame_count),
+                "X-Matches": ",".join(sorted(matches_found)) or "None",
+                "Access-Control-Expose-Headers": "X-Avg-FPS, X-Total-Frames, X-Matches",
+            },
+        )
+    finally:
+        if os.path.exists(temp_in.name):
+            os.remove(temp_in.name)

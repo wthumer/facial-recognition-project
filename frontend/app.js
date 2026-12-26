@@ -12,6 +12,14 @@ const predictBtn = document.getElementById("predict-btn");
 const predictCanvas = document.getElementById("predict-canvas");
 const predictResults = document.getElementById("predict-results");
 
+const predictVideoFile = document.getElementById("predict-video-file");
+const predictVideoBtn = document.getElementById("predict-video-btn");
+const videoStatus = document.getElementById("video-status");
+const outputVideo = document.getElementById("output-video");
+const avgFpsVal = document.getElementById("avg-fps-val");
+const totalFramesVal = document.getElementById("total-frames-val");
+const videoMatchesVal = document.getElementById("video-matches-val");
+
 const video = document.getElementById("video");
 const webcamCanvas = document.getElementById("webcam-canvas");
 const startCamBtn = document.getElementById("start-cam");
@@ -70,15 +78,17 @@ refreshGalleryBtn.addEventListener("click", loadGallery);
 enrollForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const name = document.getElementById("enroll-name").value.trim();
-  const file = document.getElementById("enroll-file").files[0];
-  if (!name || !file) return;
+  const files = document.getElementById("enroll-file").files;
+  if (!name || files.length === 0) return;
 
-  enrollMsg.textContent = "Enrolling...";
+  enrollMsg.textContent = `Enrolling ${files.length} photo(s)...`;
   enrollMsg.style.color = "#94a3b8";
 
   const formData = new FormData();
   formData.append("name", name);
-  formData.append("file", file);
+  for (let i = 0; i < files.length; i++) {
+    formData.append("files", files[i]);
+  }
 
   try {
     const res = await fetch(`${API_BASE}/enroll`, { method: "POST", body: formData });
@@ -162,6 +172,57 @@ predictBtn.addEventListener("click", async () => {
     }
   } catch {
     predictResults.textContent = "Error contacting backend.";
+  }
+});
+
+// --- Video Upload Recognition ---
+predictVideoBtn.addEventListener("click", async () => {
+  const file = predictVideoFile.files[0];
+  if (!file) {
+    videoStatus.textContent = "Please choose a video file first.";
+    videoStatus.style.color = "#ef4444";
+    return;
+  }
+
+  videoStatus.textContent = "Processing video frames on backend... Please wait.";
+  videoStatus.style.color = "#94a3b8";
+  outputVideo.style.display = "none";
+  avgFpsVal.textContent = "--";
+  totalFramesVal.textContent = "--";
+  videoMatchesVal.textContent = "--";
+
+  const formData = new FormData();
+  formData.append("file", file);
+
+  try {
+    const res = await fetch(`${API_BASE}/predict/video`, {
+      method: "POST",
+      body: formData,
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || "Video processing failed.");
+    }
+
+    const avgFps = res.headers.get("X-Avg-FPS") || "N/A";
+    const totalFrames = res.headers.get("X-Total-Frames") || "N/A";
+    const matches = res.headers.get("X-Matches") || "None";
+
+    avgFpsVal.textContent = avgFps;
+    totalFramesVal.textContent = totalFrames;
+    videoMatchesVal.textContent = matches;
+
+    const blob = await res.blob();
+    const videoUrl = URL.createObjectURL(blob);
+    outputVideo.src = videoUrl;
+    outputVideo.style.display = "block";
+
+    videoStatus.textContent = `Done! Processed ${totalFrames} frames at ${avgFps} Avg FPS.`;
+    videoStatus.style.color = "#22c55e";
+  } catch (err) {
+    videoStatus.textContent = `Error: ${err.message}`;
+    videoStatus.style.color = "#ef4444";
   }
 });
 

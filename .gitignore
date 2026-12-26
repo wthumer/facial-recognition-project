@@ -1,6 +1,13 @@
-data/
-lfw/
+# Virtual environment & cache
+venv/
 __pycache__/
 *.pyc
-venv/
-.env
+
+# Large datasets & archives
+data/
+data.zip
+*.rar
+*.zip
+
+# Optional: keep gallery.json private (personal face embeddings)
+weights/gallery.json
