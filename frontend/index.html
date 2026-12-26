@@ -3,71 +3,106 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Facial Recognition System</title>
+  <title>Facial Recognition Studio</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div class="container">
-    <header>
-      <h1>Facial Recognition System</h1>
+  <div class="page-wrapper">
+    <!-- Top Header -->
+    <header class="site-header">
+      <div class="brand">
+        <h1>Facial Recognition Studio</h1>
+        <p class="subtitle">Identity enrollment, image verification, video tracking &amp; live capture</p>
+      </div>
       <div id="status-badge" class="badge offline">Connecting...</div>
     </header>
 
-    <main class="grid">
-      <!-- Left Column: Enroll & Gallery -->
-      <section class="card">
-        <h2>1. Enroll Identity</h2>
-        <form id="enroll-form">
-          <label for="enroll-name">Person Name</label>
-          <input type="text" id="enroll-name" placeholder="e.g., Umer Javaid" required />
+    <!-- Main Two-Column Workspace -->
+    <main class="workspace-grid">
+      <!-- Left Column: Enrollment & Directory -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2>1. Identity Enrollment</h2>
+          <p class="panel-desc">Register 3–5 clear, front-facing photos for reliable matching.</p>
+        </div>
 
-          <label for="enroll-file">Face Photo(s)</label>
-          <input type="file" id="enroll-file" accept="image/*" multiple required />
+        <form id="enroll-form" class="enroll-form">
+          <div class="field">
+            <label for="enroll-name">Full Name</label>
+            <input type="text" id="enroll-name" placeholder="e.g., Umer Javaid" required />
+          </div>
 
-          <button type="submit" class="btn primary">Enroll Face</button>
+          <div class="field">
+            <label for="enroll-file">Reference Photographs</label>
+            <input type="file" id="enroll-file" accept="image/*" multiple required />
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-block">Enroll Identity</button>
         </form>
         <div id="enroll-msg" class="message"></div>
 
-        <hr />
+        <div class="divider"></div>
 
-        <div class="gallery-header">
-          <h2>Enrolled Gallery (<span id="gallery-count">0</span>)</h2>
-          <button id="refresh-gallery" class="btn small">Refresh</button>
+        <div class="directory-header">
+          <div>
+            <h3>Enrolled Directory</h3>
+            <span class="muted-text"><span id="gallery-count">0</span> registered identities</span>
+          </div>
+          <button id="refresh-gallery" class="btn btn-outline btn-sm">Refresh</button>
         </div>
         <ul id="gallery-list" class="gallery-list"></ul>
       </section>
 
-      <!-- Right Column: Image, Video & Webcam Recognition -->
-      <section class="card">
-        <h2>2. Recognize Face</h2>
+      <!-- Right Column: Recognition Workspace -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2>2. Recognition Workspace</h2>
+          <p class="panel-desc">Analyze a still photograph, process a video clip, or use your webcam.</p>
+        </div>
 
-        <div class="tabs">
-          <button class="tab active" data-tab="image-tab">Upload Image</button>
-          <button class="tab" data-tab="video-tab">Upload Video</button>
-          <button class="tab" data-tab="webcam-tab">Live Webcam</button>
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="image-tab" role="tab">Upload Image</button>
+          <button class="tab" data-tab="video-tab" role="tab">Upload Video</button>
+          <button class="tab" data-tab="webcam-tab" role="tab">Live Webcam</button>
         </div>
 
         <!-- Upload Image Tab -->
         <div id="image-tab" class="tab-content active">
-          <input type="file" id="predict-file" accept="image/*" />
-          <button id="predict-btn" class="btn primary" style="margin-top: 10px;">Run Recognition</button>
-          <div class="canvas-wrapper">
+          <div class="action-bar">
+            <input type="file" id="predict-file" accept="image/*" />
+            <button id="predict-btn" class="btn btn-primary">Run Recognition</button>
+          </div>
+          <div class="media-frame">
             <canvas id="predict-canvas"></canvas>
           </div>
-          <div id="predict-results" class="results-box"></div>
+          <div id="predict-results" class="results-box empty">Select an image and click Run Recognition to inspect results.</div>
         </div>
 
         <!-- Upload Video Tab -->
         <div id="video-tab" class="tab-content">
-          <input type="file" id="predict-video-file" accept="video/*" />
-          <button id="predict-video-btn" class="btn primary" style="margin-top: 10px;">Upload &amp; Recognize Video</button>
-          <div id="video-stats" class="results-box" style="margin-top: 10px;">
-            <span>Avg FPS: <strong id="avg-fps-val">--</strong></span> |
-            <span>Frames: <strong id="total-frames-val">--</strong></span> |
-            <span>Detected: <strong id="video-matches-val">--</strong></span>
+          <div class="action-bar">
+            <input type="file" id="predict-video-file" accept="video/*" />
+            <button id="predict-video-btn" class="btn btn-primary">Process Video</button>
           </div>
+
+          <div id="video-stats" class="metrics-strip">
+            <div class="metric-item">
+              <span class="metric-label">Avg FPS</span>
+              <strong id="avg-fps-val" class="metric-value">--</strong>
+            </div>
+            <div class="metric-item">
+              <span class="metric-label">Total Frames</span>
+              <strong id="total-frames-val" class="metric-value">--</strong>
+            </div>
+            <div class="metric-item">
+              <span class="metric-label">Detected</span>
+              <strong id="video-matches-val" class="metric-value">--</strong>
+            </div>
+          </div>
+
           <div id="video-status" class="message"></div>
-          <div class="canvas-wrapper">
+
+          <div class="media-frame">
             <video id="output-video" controls style="width: 100%; display: none;"></video>
           </div>
         </div>
@@ -75,18 +110,22 @@
         <!-- Live Webcam Tab -->
         <div id="webcam-tab" class="tab-content">
           <div class="webcam-controls">
-            <button id="start-cam" class="btn primary">Start Camera</button>
-            <button id="stop-cam" class="btn danger" disabled>Stop</button>
-            <button id="capture-btn" class="btn secondary" disabled>Recognize Frame</button>
+            <button id="start-cam" class="btn btn-primary">Start Camera</button>
+            <button id="stop-cam" class="btn btn-outline-danger" disabled>Stop</button>
           </div>
-          <div class="canvas-wrapper webcam-stack">
+          <div class="media-frame webcam-stack">
             <video id="video" autoplay playsinline muted></video>
             <canvas id="webcam-canvas"></canvas>
           </div>
-          <div id="webcam-results" class="results-box"></div>
+          <div id="webcam-results" class="results-box empty">Start the camera to capture and identify a live frame.</div>
         </div>
       </section>
     </main>
+
+    <footer class="site-footer">
+      <span>PyTorch Siamese CNN &middot; OpenCV &middot; FastAPI</span>
+      <span>Threshold: Calibrated from validation ROC</span>
+    </footer>
   </div>
 
   <script src="app.js"></script>

@@ -25,6 +25,7 @@ from model import FaceEmbeddingNet
 WEIGHTS_PATH = ROOT_DIR / "weights" / "model.pth"
 CONFIG_PATH = ROOT_DIR / "weights" / "config.json"
 GALLERY_PATH = ROOT_DIR / "weights" / "gallery.json"
+GALLERY_META_PATH = ROOT_DIR / "weights" / "gallery_meta.json"
 
 app = FastAPI(title="Facial Recognition API", version="1.0.0")
 
@@ -46,21 +47,30 @@ face_cascade = cv2.CascadeClassifier(
     cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
 )
 gallery: Dict[str, List[float]] = {}
+gallery_meta: Dict[str, int] = {}
 
 
 def load_gallery():
-    global gallery
+    global gallery, gallery_meta
     if GALLERY_PATH.exists():
         with open(GALLERY_PATH, "r") as f:
             gallery = json.load(f)
     else:
         gallery = {}
 
+    if GALLERY_META_PATH.exists():
+        with open(GALLERY_META_PATH, "r") as f:
+            gallery_meta = json.load(f)
+    else:
+        gallery_meta = {}
+
 
 def save_gallery():
     GALLERY_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(GALLERY_PATH, "w") as f:
         json.dump(gallery, f, indent=2)
+    with open(GALLERY_META_PATH, "w") as f:
+        json.dump(gallery_meta, f, indent=2)
 
 
 @app.on_event("startup")
@@ -90,7 +100,9 @@ def startup_event():
     ])
 
     load_gallery()
-    print(f"Loaded model on {device} | Threshold: {config.get('threshold', 1.0543)} | Gallery: {len(gallery)} identities")
+    print(
+        f"Loaded model on {device} | Threshold: {config.get('threshold', 0.9129)} | Gallery: {len(gallery)} identities"
+    )
 
 
 def read_image_rgb(file_bytes: bytes) -> np.ndarray:
@@ -115,7 +127,7 @@ def get_embedding(face_rgb: np.ndarray) -> np.ndarray:
 
 
 def match_embedding(emb: np.ndarray):
-    threshold = float(config.get("threshold", 1.0543))
+    threshold = float(config.get("threshold", 0.9129))
     if not gallery:
         return "Unknown", None
 
@@ -155,7 +167,12 @@ def health():
 
 @app.get("/gallery")
 def list_gallery():
-    return {"identities": sorted(gallery.keys()), "count": len(gallery)}
+    identities = sorted(gallery.keys())
+    return {
+        "identities": identities,
+        "count": len(identities),
+        "photo_counts": {name: int(gallery_meta.get(name, 1)) for name in identities},
+    }
 
 
 @app.delete("/gallery/{name}")
@@ -163,6 +180,7 @@ def delete_identity(name: str):
     if name not in gallery:
         raise HTTPException(status_code=404, detail=f"Identity '{name}' not found.")
     del gallery[name]
+    gallery_meta.pop(name, None)
     save_gallery()
     return {"message": f"Deleted '{name}'", "remaining": len(gallery)}
 
@@ -196,6 +214,7 @@ async def enroll_face(name: str = Form(...), files: List[UploadFile] = File(...)
 
     clean_name = name.strip()
     gallery[clean_name] = mean_emb.tolist()
+    gallery_meta[clean_name] = len(embeddings)
     save_gallery()
 
     return {
@@ -220,7 +239,7 @@ async def predict_image(file: UploadFile = File(...)):
         results.append({
             "name": name,
             "distance": dist,
-            "threshold": float(config.get("threshold", 1.0543)),
+            "threshold": float(config.get("threshold", 0.9129)),
             "bbox": [int(x), int(y), int(w), int(h)],
         })
 
@@ -242,13 +261,15 @@ async def predict_video(file: UploadFile = File(...)):
 
         cap = cv2.VideoCapture(temp_in.name)
         if not cap.isOpened():
-            raise HTTPException(status_code=400, detail="Could not open uploaded video file.")
+            raise HTTPException(
+                status_code=400, detail="Could not open uploaded video file."
+            )
 
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         in_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
 
-        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+        fourcc = cv2.VideoWriter_fourcc(*"avc1")
         out = cv2.VideoWriter(temp_out_path, fourcc, in_fps, (width, height))
 
         frame_count = 0
