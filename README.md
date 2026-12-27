@@ -1,120 +1,120 @@
-# Facial Recognition Studio
+# Facial Recognition System on LFW
 
-A full-stack facial recognition system built from scratch using **PyTorch**, **OpenCV**, **FastAPI**, and a custom dark glassmorphic **HTML/CSS/JS** web interface. The application supports multi-photo identity enrollment (with photo count tracking), still-image verification, annotated video processing with live FPS metrics, and continuous real-time webcam recognition.
+A face recognition pipeline built with PyTorch, OpenCV and FastAPI. A custom residual CNN, trained from scratch with triplet loss, maps each face to a 128-dimensional L2-normalised embedding. The web app recognises faces in images, video files and a live webcam, and lets you enrol new people.
 
----
-
-## Features
-
-- **Custom Embedding Network (Trained from Scratch):** Lightweight `FaceEmbeddingNet` (`SiameseNetwork`) trained on the **LFW (Labeled Faces in the Wild)** dataset using **Triplet Loss (`margin=0.8`)**, **AdamW**, and **CosineAnnealingLR** over **50 epochs**.
-- **Lighting Normalization:** Applies CLAHE on the LAB lightness channel to handle uneven lighting across uploaded photos, videos, and live webcam frames.
-- **FastAPI Backend (`backend/main.py`):**
-  - `GET /health` — Backend status, compute device (`CPU`/`CUDA`), calibrated threshold, and enrolled identity count.
-  - `GET /gallery` — Lists enrolled identities along with the number of reference photos stored in `weights/gallery_meta.json`.
-  - `POST /enroll` — Registers an identity from one or more reference photos (L2-normalized mean embedding).
-  - `DELETE /gallery/{name}` — Removes an enrolled identity and its metadata.
-  - `POST /predict/image` — Detects and recognizes faces in an uploaded image or live webcam frame.
-  - `POST /predict/video` — Processes an uploaded video frame-by-frame with bounding boxes, live FPS overlay, and custom response headers (`X-Avg-FPS`, `X-Total-Frames`, `X-Matches`).
-- **Dark Glassmorphic Web UI (`frontend/`):**
-  - Fixed, single-screen, non-scrolling layout with an edge-to-edge custom background (`bg.png`) and translucent glass panels.
-  - **Enrolled Directory** displaying each registered user with a photo count pill.
-  - **Upload Image**, **Upload Video**, and **Continuous Live Webcam** tabs (automatic real-time prediction loop without manual frame clicks).
-
----
-
-## Evaluation Results (Unseen LFW Identities)
-
-Evaluated on **336 unseen test identities** across **1,200 pairs** (600 same / 600 different):
-
-| Metric | Previous Run (`margin=0.5`) | Final Run (`margin=0.8`, 50 Epochs) |
-| :--- | :---: | :---: |
-| **ROC AUC** | `0.8039` | **`0.8648`** |
-| **Accuracy** | `74.58%` | **`79.67%`** |
-| **Optimal Threshold** | `1.0543` | **`0.9129`** |
-| **FAR (False Accept Rate)** | `27.50%` | **`21.17%`** |
-| **FRR (False Reject Rate)** | `23.33%` | **`19.50%`** |
-
-### Generated Plots (`plots/`)
-- `plots/training_curves.png` — Triplet loss & distance separation over 50 epochs
-- `plots/roc_curve.png` — ROC curve on unseen test pairs
-- `plots/distance_distributions.png` — Intra-person vs. inter-person Euclidean distance distributions
-- `plots/tsne_embeddings.png` — t-SNE projection of learned face embeddings
-
----
-
-## Project Structure
+## Folder structure
 
 ```text
-facial-recognition-project/
-├── backend/
-│   └── main.py              # FastAPI server (enroll, image, video, gallery)
-├── frontend/
-│   ├── index.html           # Web UI structure
-│   ├── style.css            # Dark glassmorphic no-scroll theme
-│   ├── app.js               # API integration & continuous webcam loop
-│   └── bg.png               # Custom background image
-├── src/
-│   ├── model.py             # FaceEmbeddingNet & SiameseNetwork
-│   ├── dataset.py           # TripletLFWDataset loader
-│   ├── loss.py              # TripletLoss
-│   ├── train.py             # 50-epoch training script (AdamW + CosineAnnealingLR)
-│   └── test.py              # Unseen-identity evaluation & threshold calibration
-├── weights/
-│   ├── model.pth            # Trained model weights
-│   ├── config.json          # Model config & optimal threshold
-│   ├── gallery.json         # Enrolled embeddings (ignored in git)
-│   └── gallery_meta.json    # Enrolled photo counts per identity
-├── plots/                   # Training and evaluation plots
-├── .gitignore
-└── README.md
+backend/main.py        FastAPI server
+frontend/              index.html, app.js, style.css
+src/explore_lfw.py     Dataset exploration and plots
+src/split_data.py      Person-disjoint train/test split
+src/dataset.py         Triplet dataset, image dataset and P×K sampler
+src/mining.py          Easy, semi-hard and hard triplet mining
+src/compare_mining.py  Mining category comparison on a trained model
+src/model.py           Embedding network
+src/loss.py            Triplet loss
+src/train.py           Training
+src/test.py            Verification and identification tests
+src/plot_examples.py   Correct and wrong examples
+splits/                Train and test split files
+weights/               model.pth, config.json, gallery files
+plots/                 Result plots
 ```
 
----
+## Installation
 
-## Quick Start
-
-### 1. Activate Virtual Environment & Start the Backend
-From the project root (`facial-recognition-project/`):
+Run all commands from the project root (Windows):
 
 ```cmd
+python -m venv venv
 venv\Scripts\activate
-uvicorn backend.main:app --reload
+pip install -r requirements.txt
 ```
 
-The FastAPI server will run at `http://127.0.0.1:8000` and automatically load `weights/model.pth` and `weights/config.json`.
+## Dataset
 
-### 2. Open the Frontend
-Open `frontend/index.html` directly in Chrome or Edge.
-- Verify the top-right status badge reads **`Online • Thresh: 0.9129 • CPU`** (or `CUDA` if running on a GPU).
-- Enroll each person using **3–5 clear, front-facing photos** for stable averaged embeddings.
-- Switch between **Upload Image**, **Upload Video**, and **Live Webcam** (clicking **Start Camera** runs continuous real-time recognition automatically).
+Download the LFW "deepfunneled" images and place the person folders here (not included in the repository):
 
----
+```text
+data/lfw-deepfunneled/lfw-deepfunneled/<Person_Name>/<image>.jpg
+```
 
-## Re-Training & Evaluation (Optional)
+Then explore and split the data:
+
+```cmd
+python src/explore_lfw.py
+python src/split_data.py
+```
+
+People with at least 2 images are split 80/20 by identity: 1344 for training and 336 for testing, with no overlap.
+
+## Training
 
 ```cmd
 python src/train.py
-python src/test.py
 ```
 
-Running `src/test.py` evaluates the unseen test split, regenerates all plots in `plots/`, and automatically updates `weights/config.json` with the optimal threshold.
+The current `train.py` uses semi-hard mining and saves to `weights_v2/`. It was run on a Google Colab T4 GPU. The submitted model in `weights/` comes from the earlier version of the script, which used random triplets (see the Git history).
 
----
+Submitted model: margin 0.8, 50 epochs, AdamW, cosine learning rate schedule, 128×128 input.
 
-## API Reference
+## Testing
 
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/health` | Returns backend status, device, threshold, and gallery count. |
-| `GET` | `/gallery` | Returns enrolled identity names and photo counts. |
-| `POST` | `/enroll` | Multipart form (`name`, `files[]`) to enroll an identity. |
-| `DELETE` | `/gallery/{name}` | Deletes an identity and its photo count metadata. |
-| `POST` | `/predict/image` | Detects and identifies faces in an uploaded image/frame. |
-| `POST` | `/predict/video` | Returns an annotated video with `X-Avg-FPS`, `X-Total-Frames`, and `X-Matches` headers. |
+```cmd
+python src/test.py
+python src/compare_mining.py
+python src/plot_examples.py
+```
 
----
+`test.py` loads `weights/`, rewrites the plots and saves the verification threshold to `weights/config.json`.
 
-## Known Limitations
+## Running the app
 
-- **Expression & Pose Sensitivity:** Because the lightweight CNN is trained from scratch on LFW (mostly neutral or smiling, near-frontal faces), extreme facial expressions or steep head angles can shift embeddings away from neutral enrolled photos.
+```cmd
+uvicorn backend.main:app --reload
+```
+
+Then open `frontend/index.html` in Chrome or Edge. Enrol each person with 3–5 clear, front-facing photos.
+
+## Results
+
+### Verification (336 unseen identities, 1200 pairs)
+
+| Margin 0.5 run | Submitted model (margin 0.8) |
+|---|---|
+| AUC 0.8039 | AUC 0.8648 |
+| Accuracy 74.58% | Accuracy 79.67% |
+
+For the submitted model, at threshold 0.9129, the false accept rate is 21.17% and the false reject rate is 19.50%.
+
+### Identification (53 known, 24 unknown people, 713 queries)
+
+Gallery: 3 images per known person.
+
+| Matcher, threshold | Known correct | Unknown rejected |
+|---|---|---|
+| Nearest neighbour, 0.9129 | 22.0% | 0.0% |
+| Class centroid, 0.9129 | 22.8% | 0.0% |
+| Nearest neighbour, 0.4 | 21.4% | 10.8% |
+| Class centroid, 0.4 | 21.4% | 32.0% |
+
+Class centroid was chosen: it rejected more unknown faces at 0.4 and needs only one comparison per person. Identification needs a stricter threshold than verification because each face is compared with every person in the gallery.
+
+### Semi-hard mining experiment
+
+A second model was trained with P×K batches (16 people, 4 images each) and semi-hard mining, for 50 epochs. It performed worse, so it was not used.
+
+| Metric | Random triplets (submitted) | Semi-hard |
+|---|---|---|
+| AUC | 0.8648 | 0.7793 |
+| Accuracy | 79.67% | 74.58% |
+| Known correct (centroid) | 22.8% | 12.4% |
+
+The runs also differed in sampling, identities used and updates per epoch, so the gap cannot be put down to mining alone.
+
+## Limitations
+
+- Identification accuracy is low, and most unknown faces can still be accepted.
+- Thresholds were chosen on the test identities, so the results are likely optimistic. There is no separate validation set.
+- Training uses a centre crop, while the app uses a Haar face crop with CLAHE, so test results may not reflect live performance.

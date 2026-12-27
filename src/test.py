@@ -3,7 +3,6 @@ import json
 import random
 import numpy as np
 import torch
-import torch.nn.functional as F
 from PIL import Image
 from torchvision import transforms
 from sklearn.metrics import roc_curve, auc
@@ -76,6 +75,224 @@ def generate_verification_pairs(test_split, num_pairs=1000, seed=42):
     pairs = pos_pairs + neg_pairs
     rng.shuffle(pairs)
     return pairs
+
+
+def run_identification(test_split, emb_cache, threshold, seed=42):
+    """
+    Identification evaluation using precomputed embeddings in emb_cache.
+    test_split: dict mapping person_name -> list of image paths
+    emb_cache:  dict mapping image_path -> 1D numpy array or torch tensor (normalized embedding)
+    threshold:  distance threshold from verification ROC
+    """
+    rng = random.Random(seed)
+
+    # 1. Pick people with at least 5 images that exist in emb_cache
+    eligible = []
+    for person, paths in test_split.items():
+        valid_paths = [p for p in paths if p in emb_cache]
+        if len(valid_paths) >= 5:
+            eligible.append((person, valid_paths))
+
+    if len(eligible) < 2:
+        print("Not enough identities with >= 5 cached images for identification.")
+        return
+
+    rng.shuffle(eligible)
+    split_idx = int(0.7 * len(eligible))
+    known_people = eligible[:split_idx]
+    unknown_people = eligible[split_idx:]
+
+    def to_np(vec):
+        if hasattr(vec, "detach"):
+            return vec.detach().cpu().numpy().astype(np.float32)
+        return np.asarray(vec, dtype=np.float32)
+
+    # 2. Build gallery (3 images per known person) and queries
+    gallery_nn = []        # list of (person, embedding)
+    gallery_centroid = {}  # person -> normalized mean embedding
+    queries = []           # list of (true_label, embedding), true_label = "Unknown" for unknowns
+
+    for person, paths in known_people:
+        paths_copy = paths[:]
+        rng.shuffle(paths_copy)
+        gallery_paths = paths_copy[:3]
+        query_paths = paths_copy[3:]
+
+        g_embs = [to_np(emb_cache[p]) for p in gallery_paths]
+        for e in g_embs:
+            gallery_nn.append((person, e))
+
+        mean_emb = np.mean(g_embs, axis=0)
+        norm = np.linalg.norm(mean_emb)
+        if norm > 0:
+            mean_emb = mean_emb / norm
+        gallery_centroid[person] = mean_emb
+
+        for p in query_paths:
+            queries.append((person, to_np(emb_cache[p])))
+
+    for person, paths in unknown_people:
+        for p in paths:
+            queries.append(("Unknown", to_np(emb_cache[p])))
+
+    # 3 & 4. Two matchers with threshold rejection
+    def match_nearest_neighbour(q_emb):
+        best_name = "Unknown"
+        best_dist = float("inf")
+        for g_name, g_emb in gallery_nn:
+            dist = float(np.linalg.norm(q_emb - g_emb))
+            if dist < best_dist:
+                best_dist = dist
+                best_name = g_name
+        return best_name if best_dist <= threshold else "Unknown"
+
+    def match_class_centroid(q_emb):
+        best_name = "Unknown"
+        best_dist = float("inf")
+        for g_name, c_emb in gallery_centroid.items():
+            dist = float(np.linalg.norm(q_emb - c_emb))
+            if dist < best_dist:
+                best_dist = dist
+                best_name = g_name
+        return best_name if best_dist <= threshold else "Unknown"
+
+    # 5. Evaluate and print results
+    print("\n" + "=" * 60)
+    print(f"IDENTIFICATION EVALUATION (threshold = {threshold:.4f})")
+    print(f"Known IDs: {len(known_people)} | Unknown IDs: {len(unknown_people)} | Total Queries: {len(queries)}")
+    print("=" * 60)
+
+    for label, matcher in [
+        ("Nearest Neighbour", match_nearest_neighbour),
+        ("Class Centroid", match_class_centroid),
+    ]:
+        known_total = 0
+        known_correct = 0
+        unknown_total = 0
+        unknown_rejected = 0
+
+        for true_name, q_emb in queries:
+            pred_name = matcher(q_emb)
+            if true_name == "Unknown":
+                unknown_total += 1
+                if pred_name == "Unknown":
+                    unknown_rejected += 1
+            else:
+                known_total += 1
+                if pred_name == true_name:
+                    known_correct += 1
+
+        known_acc = 100.0 * known_correct / max(known_total, 1)
+        unknown_rej = 100.0 * unknown_rejected / max(unknown_total, 1)
+        print(
+            f"{label:18s} | Known Correct: {known_correct}/{known_total} ({known_acc:5.1f}%) "
+            f"| Unknown Rejected: {unknown_rejected}/{unknown_total} ({unknown_rej:5.1f}%)"
+        )
+    print("=" * 60)
+
+
+def sweep_identification_thresholds(
+    test_split,
+    emb_cache,
+    thresholds=(0.4, 0.5, 0.6, 0.65, 0.7, 0.8, 0.9129),
+    seed=42,
+):
+    """
+    Evaluates Nearest Neighbour and Class Centroid identification across multiple
+    distance thresholds using the exact same gallery/query split.
+    """
+    rng = random.Random(seed)
+
+    eligible = []
+    for person, paths in test_split.items():
+        valid_paths = [p for p in paths if p in emb_cache]
+        if len(valid_paths) >= 5:
+            eligible.append((person, valid_paths))
+
+    if len(eligible) < 2:
+        print("Not enough identities with >= 5 cached images for threshold sweep.")
+        return
+
+    rng.shuffle(eligible)
+    split_idx = int(0.7 * len(eligible))
+    known_people = eligible[:split_idx]
+    unknown_people = eligible[split_idx:]
+
+    def to_np(vec):
+        if hasattr(vec, "detach"):
+            return vec.detach().cpu().numpy().astype(np.float32)
+        return np.asarray(vec, dtype=np.float32)
+
+    gallery_nn = []
+    gallery_centroid = {}
+    queries = []
+
+    for person, paths in known_people:
+        paths_copy = paths[:]
+        rng.shuffle(paths_copy)
+        gallery_paths = paths_copy[:3]
+        query_paths = paths_copy[3:]
+
+        g_embs = [to_np(emb_cache[p]) for p in gallery_paths]
+        for e in g_embs:
+            gallery_nn.append((person, e))
+
+        mean_emb = np.mean(g_embs, axis=0)
+        norm = np.linalg.norm(mean_emb)
+        if norm > 0:
+            mean_emb = mean_emb / norm
+        gallery_centroid[person] = mean_emb
+
+        for p in query_paths:
+            queries.append((person, to_np(emb_cache[p])))
+
+    for person, paths in unknown_people:
+        for p in paths:
+            queries.append(("Unknown", to_np(emb_cache[p])))
+
+    nn_matches = []
+    cc_matches = []
+    for true_name, q_emb in queries:
+        best_nn_name, best_nn_dist = "Unknown", float("inf")
+        for g_name, g_emb in gallery_nn:
+            d = float(np.linalg.norm(q_emb - g_emb))
+            if d < best_nn_dist:
+                best_nn_dist, best_nn_name = d, g_name
+        nn_matches.append((true_name, best_nn_name, best_nn_dist))
+
+        best_cc_name, best_cc_dist = "Unknown", float("inf")
+        for g_name, c_emb in gallery_centroid.items():
+            d = float(np.linalg.norm(q_emb - c_emb))
+            if d < best_cc_dist:
+                best_cc_dist, best_cc_name = d, g_name
+        cc_matches.append((true_name, best_cc_name, best_cc_dist))
+
+    print("\n" + "=" * 78)
+    print(f"IDENTIFICATION THRESHOLD SWEEP (Known IDs: {len(known_people)} | Unknown IDs: {len(unknown_people)} | Queries: {len(queries)})")
+    print("=" * 78)
+    print(f"{'Thresh':>7} | {'NN Known %':>11} | {'NN Unk Rej %':>12} | {'CC Known %':>11} | {'CC Unk Rej %':>12}")
+    print("-" * 78)
+
+    for t in thresholds:
+        def score(matches):
+            k_tot = k_ok = u_tot = u_rej = 0
+            for true_name, best_name, best_dist in matches:
+                pred = best_name if best_dist <= t else "Unknown"
+                if true_name == "Unknown":
+                    u_tot += 1
+                    if pred == "Unknown":
+                        u_rej += 1
+                else:
+                    k_tot += 1
+                    if pred == true_name:
+                        k_ok += 1
+            return (100.0 * k_ok / max(k_tot, 1)), (100.0 * u_rej / max(u_tot, 1))
+
+        nn_k, nn_u = score(nn_matches)
+        cc_k, cc_u = score(cc_matches)
+        print(f"{t:>7.4f} | {nn_k:>10.1f}% | {nn_u:>11.1f}% | {cc_k:>10.1f}% | {cc_u:>11.1f}%")
+
+    print("=" * 78)
 
 
 def evaluate():
@@ -202,6 +419,14 @@ def evaluate():
         plt.close()
 
     print(f"Saved evaluation plots to '{PLOTS_DIR}/' (roc_curve.png, distance_distributions.png, tsne_embeddings.png).")
+
+    # --- 3. Identification Evaluation (Single Threshold & Multi-Threshold Sweep) ---
+    run_identification(test_split, emb_cache, threshold=optimal_threshold)
+    sweep_identification_thresholds(
+        test_split,
+        emb_cache,
+        thresholds=[0.4, 0.5, 0.6, 0.65, 0.7, 0.8, 0.9129],
+    )
 
 
 if __name__ == "__main__":
