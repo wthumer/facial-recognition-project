@@ -341,4 +341,4 @@ stopCamBtn.addEventListener("click", () => {
 
 // Init
 checkHealth();
-loadGallery();
+loadGallery();  

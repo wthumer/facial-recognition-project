@@ -250,10 +250,14 @@ async def predict_image(file: UploadFile = File(...)):
 
 
 @app.post("/predict/video")
-async def predict_video(file: UploadFile = File(...)):
+async def predict_video(
+    file: UploadFile = File(...),
+    frame_skip: int = Form(2),
+):
+    frame_skip = max(1, min(frame_skip, 10))
     suffix = os.path.splitext(file.filename)[1] or ".mp4"
     temp_in = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-    temp_out_path = temp_in.name.replace(suffix, "_annotated.mp4")
+    temp_out_path = temp_in.name.replace(suffix, "_annotated.webm")
 
     try:
         shutil.copyfileobj(file.file, temp_in)
@@ -269,12 +273,14 @@ async def predict_video(file: UploadFile = File(...)):
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         in_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
 
-        fourcc = cv2.VideoWriter_fourcc(*"avc1")
+        # VP80 (.webm) plays natively in Chrome/Edge without extra H.264 installs
+        fourcc = cv2.VideoWriter_fourcc(*"VP80")
         out = cv2.VideoWriter(temp_out_path, fourcc, in_fps, (width, height))
 
         frame_count = 0
         total_time = 0.0
         matches_found = set()
+        last_results = []  # Cached boxes for skipped frames
 
         while True:
             ret, frame_bgr = cap.read()
@@ -283,22 +289,26 @@ async def predict_video(file: UploadFile = File(...)):
 
             t_start = time.perf_counter()
 
-            # Convert BGR (OpenCV) -> RGB to match existing helpers
-            frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-            faces = detect_faces(frame_rgb)
+            # Run detection + embedding only on every Nth frame
+            if frame_count % frame_skip == 0:
+                frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+                faces = detect_faces(frame_rgb)
 
-            for (x, y, w, h) in faces:
-                face_crop = frame_rgb[y : y + h, x : x + w]
-                face_crop = normalize_lighting(face_crop)
-                emb = get_embedding(face_crop)
-                name, dist = match_embedding(emb)
+                current_results = []
+                for (x, y, w, h) in faces:
+                    face_crop = frame_rgb[y : y + h, x : x + w]
+                    face_crop = normalize_lighting(face_crop)
+                    emb = get_embedding(face_crop)
+                    name, dist = match_embedding(emb)
+                    if name != "Unknown":
+                        matches_found.add(name)
+                    current_results.append((x, y, w, h, name, dist))
 
-                if name != "Unknown":
-                    color = (0, 255, 0)  # Green
-                    matches_found.add(name)
-                else:
-                    color = (0, 0, 255)  # Red
+                last_results = current_results
 
+            # Draw cached/fresh boxes so skipped frames stay smooth
+            for (x, y, w, h, name, dist) in last_results:
+                color = (0, 255, 0) if name != "Unknown" else (0, 0, 255)
                 dist_str = f"{dist:.2f}" if dist is not None else "N/A"
                 label = f"{name} ({dist_str})"
 
@@ -320,7 +330,7 @@ async def predict_video(file: UploadFile = File(...)):
 
             cv2.putText(
                 frame_bgr,
-                f"FPS: {curr_fps:.1f}",
+                f"FPS: {curr_fps:.1f} (skip={frame_skip})",
                 (10, 30),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.8,
@@ -337,13 +347,14 @@ async def predict_video(file: UploadFile = File(...)):
 
         return FileResponse(
             temp_out_path,
-            media_type="video/mp4",
-            filename="recognized_output.mp4",
+            media_type="video/webm",
+            filename="recognized_output.webm",
             headers={
                 "X-Avg-FPS": f"{avg_fps:.2f}",
                 "X-Total-Frames": str(frame_count),
+                "X-Frame-Skip": str(frame_skip),
                 "X-Matches": ",".join(sorted(matches_found)) or "None",
-                "Access-Control-Expose-Headers": "X-Avg-FPS, X-Total-Frames, X-Matches",
+                "Access-Control-Expose-Headers": "X-Avg-FPS, X-Total-Frames, X-Frame-Skip, X-Matches",
             },
         )
     finally:
